@@ -2,7 +2,7 @@
 name = "gpui-wasm-counter"
 version = "0.1.0"
 edition = "2024"
-description = "A simple counter and weather API demo built with Rust and GPUI for WebAssembly"
+description = "A simple counter, weather API, and WebSocket echo demo built with Rust and GPUI for WebAssembly"
 
 [dependencies]
 futures = "0.3"
@@ -13,8 +13,9 @@ serde_json = "1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gpui_platform_web = { version = "0.3.0", default-features = false }
+js-sys = "0.3"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["console"] }
+web-sys = { version = "0.3", features = ["console", "CloseEvent", "ErrorEvent", "MessageEvent", "WebSocket"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "0.3.0", default-features = false, features = ["wayland", "x11"] }

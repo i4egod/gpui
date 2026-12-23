@@ -1,9 +1,10 @@
-# GPUI WebAssembly Counter & Weather Demo
+# GPUI WebAssembly Counter, Weather & WebSocket Demo
 
 A lightweight Rust + **GPUI** (`gpui 0.3.0`) WebAssembly app (`wasm32-unknown-unknown`, single-threaded web build on stable Rust — compatible with GitHub Pages without COOP/COEP headers) featuring:
 
 - **Counter**: Interactive `- Decrease` and `+ Increase` buttons with dynamic color feedback.
 - **Weather API Client**: Fetches live current weather (temperature, condition, wind speed, humidity, and observation time) from the public [Open-Meteo API](https://open-meteo.com/) on button click using GPUI's `gpui_platform_web::FetchHttpClient`.
+- **WebSocket Echo Client**: Connects to `wss://echo.websocket.org` via `web_sys::WebSocket`, sends a test message containing the current counter value, and displays the echoed response with round-trip latency.
 
 ## Live Demo
 

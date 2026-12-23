@@ -1771,6 +1771,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_platform_web",
+ "js-sys",
  "serde",
  "serde_json",
  "wasm-bindgen",
