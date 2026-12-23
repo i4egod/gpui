@@ -44,6 +44,7 @@ impl Render for Counter {
             .flex_col()
             .items_center()
             .justify_center()
+            .px_4()
             .bg(rgb(0x0f1117))
             .text_color(rgb(0xf8fafc))
             .child(
@@ -52,7 +53,8 @@ impl Render for Counter {
                     .flex_col()
                     .items_center()
                     .gap_6()
-                    .w(px(360.0))
+                    .w_full()
+                    .max_w(px(360.0))
                     .p_8()
                     .rounded_2xl()
                     .bg(rgb(0x181b24))
