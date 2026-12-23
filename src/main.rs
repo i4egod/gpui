@@ -1,20 +1,39 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 
+mod weather;
+
 #[cfg(target_family = "wasm")]
-use std::borrow::Cow;
+use std::{borrow::Cow, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, ClickEvent, Context, FontWeight, MouseButton, Window, WindowOptions, div, prelude::*, px,
-    rgb,
+    App, ClickEvent, Context, FontWeight, MouseButton, Task, Window, WindowOptions, div,
+    prelude::*, px, rgb,
 };
+
+use weather::{CITIES, CurrentWeather, WeatherClient};
+
+enum WeatherState {
+    Idle,
+    Loading,
+    Loaded(CurrentWeather),
+    Error(String),
+}
 
 struct Counter {
     count: i64,
+    city_index: usize,
+    weather: WeatherState,
+    _weather_task: Option<Task<()>>,
 }
 
 impl Counter {
     fn new() -> Self {
-        Self { count: 0 }
+        Self {
+            count: 0,
+            city_index: 0,
+            weather: WeatherState::Idle,
+            _weather_task: None,
+        }
     }
 
     fn decrease(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -25,6 +44,34 @@ impl Counter {
     fn increase(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
         self.count += 1;
         cx.notify();
+    }
+
+    fn select_city(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.city_index != index {
+            self.city_index = index;
+            self.weather = WeatherState::Idle;
+            self._weather_task = None;
+            cx.notify();
+        }
+    }
+
+    fn fetch_weather(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let city = CITIES[self.city_index];
+        let client = WeatherClient::new(cx.http_client());
+
+        self.weather = WeatherState::Loading;
+        cx.notify();
+
+        self._weather_task = Some(cx.spawn(async move |this, cx| {
+            let result = client.fetch_current(city).await;
+            let _ = this.update(cx, |this, cx| {
+                this.weather = match result {
+                    Ok(data) => WeatherState::Loaded(data),
+                    Err(err) => WeatherState::Error(err),
+                };
+                cx.notify();
+            });
+        }));
     }
 }
 
@@ -38,12 +85,106 @@ impl Render for Counter {
             rgb(0xf8fafc)
         };
 
+        let is_loading = matches!(self.weather, WeatherState::Loading);
+        let selected_city = CITIES[self.city_index];
+
+        let weather_body = match &self.weather {
+            WeatherState::Idle => div()
+                .w_full()
+                .py_4()
+                .px_3()
+                .rounded_xl()
+                .bg(rgb(0x11131a))
+                .border_1()
+                .border_color(rgb(0x232836))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(rgb(0x94a3b8))
+                .child(format!(
+                    "Press Fetch Weather for {}",
+                    selected_city.name
+                )),
+            WeatherState::Loading => div()
+                .w_full()
+                .py_4()
+                .px_3()
+                .rounded_xl()
+                .bg(rgb(0x11131a))
+                .border_1()
+                .border_color(rgb(0x232836))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(rgb(0x818cf8))
+                .child(format!("Fetching {} weather...", selected_city.name)),
+            WeatherState::Loaded(data) => div()
+                .w_full()
+                .py_3()
+                .px_4()
+                .rounded_xl()
+                .bg(rgb(0x11131a))
+                .border_1()
+                .border_color(rgb(0x232836))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_baseline()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(32.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(0x38bdf8))
+                                .child(format!("{:.1}°C", data.temperature_c)),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(0xe2e8f0))
+                                .child(data.condition),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_between()
+                        .text_xs()
+                        .text_color(rgb(0x94a3b8))
+                        .child(format!(
+                            "{} · Wind {:.1} km/h · Hum {}%",
+                            data.city, data.wind_kmh, data.humidity_pct
+                        ))
+                        .child(data.observed_at.clone()),
+                ),
+            WeatherState::Error(message) => div()
+                .w_full()
+                .py_3()
+                .px_4()
+                .rounded_xl()
+                .bg(rgb(0x2a1419))
+                .border_1()
+                .border_color(rgb(0x7f1d1d))
+                .text_sm()
+                .text_color(rgb(0xfca5a5))
+                .child(message.clone()),
+        };
+
         div()
             .size_full()
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
+            .gap_4()
             .px_4()
             .bg(rgb(0x0f1117))
             .text_color(rgb(0xf8fafc))
@@ -52,10 +193,10 @@ impl Render for Counter {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap_6()
+                    .gap_5()
                     .w_full()
                     .max_w(px(360.0))
-                    .p_8()
+                    .p_6()
                     .rounded_2xl()
                     .bg(rgb(0x181b24))
                     .border_1()
@@ -85,7 +226,7 @@ impl Render for Counter {
                     .child(
                         div()
                             .w_full()
-                            .py_6()
+                            .py_5()
                             .rounded_xl()
                             .bg(rgb(0x11131a))
                             .border_1()
@@ -93,7 +234,7 @@ impl Render for Counter {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(64.0))
+                            .text_size(px(56.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(count_color)
                             .child(self.count.to_string()),
@@ -152,6 +293,114 @@ impl Render for Counter {
                             ),
                     ),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_4()
+                    .w_full()
+                    .max_w(px(360.0))
+                    .p_6()
+                    .rounded_2xl()
+                    .bg(rgb(0x181b24))
+                    .border_1()
+                    .border_color(rgb(0x2a2f3e))
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xe2e8f0))
+                                    .child("Weather"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x64748b))
+                                    .child("Open-Meteo API"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .gap_2()
+                            .children(CITIES.iter().enumerate().map(|(index, city)| {
+                                let active = index == self.city_index;
+                                div()
+                                    .id(("city-btn", index))
+                                    .flex_1()
+                                    .py_1()
+                                    .px_2()
+                                    .rounded_lg()
+                                    .bg(if active { rgb(0x1e293b) } else { rgb(0x11131a) })
+                                    .hover(|style| style.bg(rgb(0x273244)))
+                                    .border_1()
+                                    .border_color(if active {
+                                        rgb(0x38bdf8)
+                                    } else {
+                                        rgb(0x232836)
+                                    })
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if active {
+                                        rgb(0x38bdf8)
+                                    } else {
+                                        rgb(0x94a3b8)
+                                    })
+                                    .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.select_city(index, cx);
+                                    }))
+                                    .child(city.name)
+                            })),
+                    )
+                    .child(weather_body)
+                    .child(
+                        div()
+                            .id("fetch-weather-btn")
+                            .w_full()
+                            .py_3()
+                            .px_4()
+                            .rounded_xl()
+                            .bg(if is_loading {
+                                rgb(0x0369a1)
+                            } else {
+                                rgb(0x0284c7)
+                            })
+                            .hover(|style| style.bg(rgb(0x0ea5e9)))
+                            .active(|style| style.bg(rgb(0x0369a1)))
+                            .border_1()
+                            .border_color(rgb(0x38bdf8))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(Self::fetch_weather))
+                            .child(if is_loading {
+                                "Loading..."
+                            } else {
+                                "Fetch Weather"
+                            }),
+                    ),
+            )
     }
 }
 
@@ -182,7 +431,7 @@ fn run_app(app: gpui::Application) {
         let options = {
             #[cfg(not(target_family = "wasm"))]
             {
-                let bounds = gpui::Bounds::centered(None, gpui::size(px(480.0), px(380.0)), cx);
+                let bounds = gpui::Bounds::centered(None, gpui::size(px(480.0), px(640.0)), cx);
                 WindowOptions {
                     window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
                     ..Default::default()
@@ -209,5 +458,7 @@ fn main() {
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     gpui_platform::web_init();
-    run_app(gpui_platform::single_threaded_web());
+    let platform = Rc::new(gpui_platform_web::WebPlatform::new(false));
+    let http_client = Arc::new(platform.fetch_http_client());
+    run_app(gpui::Application::with_platform(platform).with_http_client(http_client));
 }

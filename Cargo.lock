@@ -1767,8 +1767,12 @@ dependencies = [
 name = "gpui-wasm-counter"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "gpui",
  "gpui_platform",
+ "gpui_platform_web",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
  "web-sys",
 ]
