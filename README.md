@@ -9,8 +9,8 @@ A lightweight Rust + **GPUI** (`gpui 0.3.0`) WebAssembly app (`wasm32-unknown-un
 - **SCADA / HMI Control Valve (0–100%)**: Modulating control valve schematic with diaphragm actuator, `STATUS` percentage readout (`0%` red / `1–99%` yellow / `100%` green), and an anchored numeric keypad popup (`deferred` + `anchored`) opened by clicking the valve.
 - **Mnemoscheme Screen**: Dedicated view accessible via the link on the main screen containing only the 1 valve (`FV-101`) and 1 control valve (`CV-102`) with their interactive popups.
 - **Mnemoscheme #2 — Process Loop (`src/mnemoscheme_process.rs`)**: Standalone GPUI view rendering a unified SCADA P&ID pipeline (`TK-201` Storage Tank -> `P-201` Feed Pump -> `XV-201` Isolation Valve -> `CV-202` Control Valve) with live pressure/flow telemetry, dynamic pipeline flow coloring, equipment faceplates, and an `E-STOP` control.
-- **Reusable Components (`src/Components/`)**: Bare, pipe-free, panel-free GPUI entities — [`Valve`](src/Components/valve.rs) (on/off isolation valve with anchored Open/Close popup) and [`ControlValve`](src/Components/control_valve.rs) (0–100% modulating valve with anchored numeric keypad popup) — designed to drop directly onto any mnemoscheme.
-- **Mnemoscheme #3 — Test (`src/Screens/test.rs`)**: Minimal component emulator playground containing only a reusable `Valve` and `ControlValve` for interactive testing.
+- **Reusable Components (`src/Components/Valves/`)**: Bare, pipe-free GPUI entities — [`Valve`](src/Components/Valves/valve.rs) (isolation valve with command-colored rectangular actuator and anchored Open/Close popup) and [`ControlValve`](src/Components/Valves/control_valve.rs) (modulating valve with separate `setpoint` and `status` fields, dome/body color feedback, and anchored numeric keypad popup).
+- **Mnemoscheme #3 — Test (`src/Screens/test.rs`)**: Minimal component emulator playground containing only a reusable `Valve` (`V-101`) and `ControlValve` (`CV-102`) with simulated actuator travel from setpoint to status.
 
 ## Live Demo
 

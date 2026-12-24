@@ -6,64 +6,49 @@ use gpui::{
     Window, anchored, canvas, deferred, div, point, prelude::*, px, rgb,
 };
 
-/// Operational status derived from a control valve's opening percentage (0..=100).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ControlValveStatus {
-    Closed,
-    Intermediate,
-    Open,
+fn pct_fill_color(pct: u8) -> Rgba {
+    match pct {
+        0 => rgb(0xef4444),
+        100 => rgb(0x22c55e),
+        _ => rgb(0xfacc15),
+    }
 }
 
-impl ControlValveStatus {
-    pub fn from_percent(percent: u8) -> Self {
-        match percent {
-            0 => Self::Closed,
-            100 => Self::Open,
-            _ => Self::Intermediate,
-        }
+fn pct_stroke_color(pct: u8) -> Rgba {
+    match pct {
+        0 => rgb(0xfca5a5),
+        100 => rgb(0x86efac),
+        _ => rgb(0xfef08a),
     }
+}
 
-    pub fn fill_color(self) -> Rgba {
-        match self {
-            Self::Open => rgb(0x22c55e),
-            Self::Intermediate => rgb(0xfacc15),
-            Self::Closed => rgb(0xef4444),
-        }
+fn pct_text_color(pct: u8) -> Rgba {
+    match pct {
+        0 => rgb(0xf87171),
+        100 => rgb(0x4ade80),
+        _ => rgb(0xfacc15),
     }
+}
 
-    pub fn stroke_color(self) -> Rgba {
-        match self {
-            Self::Open => rgb(0x86efac),
-            Self::Intermediate => rgb(0xfef08a),
-            Self::Closed => rgb(0xfca5a5),
-        }
-    }
-
-    pub fn badge_text_color(self) -> Rgba {
-        match self {
-            Self::Open => rgb(0x4ade80),
-            Self::Intermediate => rgb(0xfacc15),
-            Self::Closed => rgb(0xf87171),
-        }
-    }
-
-    pub fn badge_border_color(self) -> Rgba {
-        match self {
-            Self::Open => rgb(0x166534),
-            Self::Intermediate => rgb(0x854d0e),
-            Self::Closed => rgb(0x991b1b),
-        }
+fn pct_border_color(pct: u8) -> Rgba {
+    match pct {
+        0 => rgb(0x991b1b),
+        100 => rgb(0x166534),
+        _ => rgb(0x854d0e),
     }
 }
 
 /// Reusable SCADA modulating control valve ("клапан") GPUI component.
 ///
-/// Renders only the bare vector control valve symbol (bowtie triangles, stem, and pneumatic
-/// diaphragm dome actuator) with no pipes or extra status panels, plus an anchored 0-100%
-/// numeric keypad popup on click.
+/// Maintains two distinct values:
+/// - `setpoint` (0..=100%): operator-commanded target opening (reflected on the top diaphragm dome)
+/// - `status` (0..=100%): actual valve position feedback (reflected on the valve bowtie body)
+///
+/// Emits the new `setpoint` (`u8`) when applied from the anchored numeric keypad popup.
 pub struct ControlValve {
     tag: SharedString,
-    opening_pct: u8,
+    setpoint: u8,
+    status: u8,
     width: Pixels,
     height: Pixels,
     keypad_open: bool,
@@ -75,11 +60,12 @@ pub struct ControlValve {
 impl EventEmitter<u8> for ControlValve {}
 
 impl ControlValve {
-    pub fn new(tag: impl Into<SharedString>, initial_pct: u8) -> Self {
-        let pct = initial_pct.min(100);
+    pub fn new(tag: impl Into<SharedString>, initial_status: u8) -> Self {
+        let pct = initial_status.min(100);
         Self {
             tag: tag.into(),
-            opening_pct: pct,
+            setpoint: pct,
+            status: pct,
             width: px(84.0),
             height: px(76.0),
             keypad_open: false,
@@ -90,6 +76,14 @@ impl ControlValve {
     }
 
     #[allow(dead_code)]
+    pub fn with_setpoint(mut self, setpoint: u8) -> Self {
+        let pct = setpoint.min(100);
+        self.setpoint = pct;
+        self.keypad_buffer = pct.to_string();
+        self
+    }
+
+    #[allow(dead_code)]
     pub fn with_size(mut self, width: Pixels, height: Pixels) -> Self {
         self.width = width;
         self.height = height;
@@ -97,19 +91,35 @@ impl ControlValve {
     }
 
     #[allow(dead_code)]
-    pub fn opening_pct(&self) -> u8 {
-        self.opening_pct
+    pub fn tag(&self) -> &SharedString {
+        &self.tag
     }
 
     #[allow(dead_code)]
-    pub fn set_opening_pct(&mut self, pct: u8, cx: &mut Context<Self>) {
+    pub fn setpoint(&self) -> u8 {
+        self.setpoint
+    }
+
+    pub fn set_setpoint(&mut self, pct: u8, cx: &mut Context<Self>) {
         let clamped = pct.min(100);
-        if self.opening_pct != clamped {
-            self.opening_pct = clamped;
-            cx.emit(self.opening_pct);
+        if self.setpoint != clamped {
+            self.setpoint = clamped;
+            cx.emit(self.setpoint);
         }
         self.keypad_open = false;
         cx.notify();
+    }
+
+    pub fn status(&self) -> u8 {
+        self.status
+    }
+
+    pub fn set_status(&mut self, pct: u8, cx: &mut Context<Self>) {
+        let clamped = pct.min(100);
+        if self.status != clamped {
+            self.status = clamped;
+            cx.notify();
+        }
     }
 
     fn toggle_keypad(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -117,7 +127,7 @@ impl ControlValve {
             self.keypad_open = false;
         } else {
             self.keypad_open = true;
-            self.keypad_buffer = self.opening_pct.to_string();
+            self.keypad_buffer = self.setpoint.to_string();
             self.keypad_replace = true;
         }
         cx.notify();
@@ -193,7 +203,7 @@ impl ControlValve {
             .parse::<u16>()
             .unwrap_or(0)
             .min(100) as u8;
-        self.set_opening_pct(parsed, cx);
+        self.set_setpoint(parsed, cx);
     }
 
     fn render_keypad_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -203,7 +213,7 @@ impl ControlValve {
             .parse::<u16>()
             .unwrap_or(0)
             .min(100) as u8;
-        let preview_status = ControlValveStatus::from_percent(preview_pct);
+        let status_pct = self.status;
 
         let digit_button = |digit: char| {
             let key = eid.wrapping_mul(128).wrapping_add(digit as usize);
@@ -283,7 +293,7 @@ impl ControlValve {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(0xe2e8f0))
-                            .child(format!("{} Setpoint", self.tag)),
+                            .child(self.tag.clone()),
                     )
                     .child(
                         div()
@@ -310,11 +320,51 @@ impl ControlValve {
                 div()
                     .w_full()
                     .px_3()
+                    .py_1p5()
+                    .rounded_xl()
+                    .bg(rgb(0x0d1017))
+                    .border_1()
+                    .border_color(rgb(0x232836))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .size(px(7.0))
+                                    .rounded_full()
+                                    .bg(pct_fill_color(status_pct)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x64748b))
+                                    .child("STATUS"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pct_text_color(status_pct))
+                            .child(format!("{status_pct}%")),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px_3()
                     .py_2()
                     .rounded_xl()
                     .bg(rgb(0x0d1017))
                     .border_1()
-                    .border_color(preview_status.badge_border_color())
+                    .border_color(pct_border_color(preview_pct))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -329,20 +379,20 @@ impl ControlValve {
                                 div()
                                     .size(px(8.0))
                                     .rounded_full()
-                                    .bg(preview_status.fill_color()),
+                                    .bg(pct_fill_color(preview_pct)),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(0x64748b))
-                                    .child("0-100%"),
+                                    .child("SP 0-100%"),
                             ),
                     )
                     .child(
                         div()
                             .text_size(px(24.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(preview_status.badge_text_color())
+                            .text_color(pct_text_color(preview_pct))
                             .child(format!("{preview_pct}%")),
                     ),
             )
@@ -519,7 +569,8 @@ impl ControlValve {
 impl Render for ControlValve {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let eid = cx.entity_id().as_u64() as usize;
-        let pct = self.opening_pct;
+        let status = self.status;
+        let setpoint = self.setpoint;
         let bounds_cell = Rc::clone(&self.bounds);
 
         div()
@@ -539,7 +590,7 @@ impl Render for ControlValve {
                             bounds_cell.set(Some(bounds));
                         },
                         move |bounds, _, window, _| {
-                            paint_control_valve_symbol(bounds, pct, window);
+                            paint_control_valve_symbol(bounds, status, setpoint, window);
                         },
                     )
                     .size_full(),
@@ -552,13 +603,38 @@ impl Render for ControlValve {
                     .text_color(rgb(0xcbd5e1))
                     .child(self.tag.clone()),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(
+                        div()
+                            .text_color(pct_text_color(setpoint))
+                            .child(format!("SP {setpoint}%")),
+                    )
+                    .child(
+                        div()
+                            .text_color(pct_text_color(status))
+                            .child(format!("ST {status}%")),
+                    ),
+            )
             .when(self.keypad_open, |el| el.child(self.render_keypad_popup(cx)))
     }
 }
 
-/// Paints only the bare P&ID control valve symbol (bowtie triangles, stem, pneumatic diaphragm
-/// dome actuator, and center pin) centered inside `bounds`, with no pipes, grid, or extra panels.
-pub fn paint_control_valve_symbol(bounds: Bounds<Pixels>, opening_pct: u8, window: &mut Window) {
+/// Paints only the bare P&ID control valve symbol centered inside `bounds`:
+/// - Pneumatic diaphragm dome actuator colored by `setpoint` (0..=100%)
+/// - Bowtie valve body colored by `status` (0..=100%)
+pub fn paint_control_valve_symbol(
+    bounds: Bounds<Pixels>,
+    status: u8,
+    setpoint: u8,
+    window: &mut Window,
+) {
     let x0 = f32::from(bounds.origin.x);
     let y0 = f32::from(bounds.origin.y);
     let w = f32::from(bounds.size.width);
@@ -568,7 +644,8 @@ pub fn paint_control_valve_symbol(bounds: Bounds<Pixels>, opening_pct: u8, windo
         return;
     }
 
-    let status = ControlValveStatus::from_percent(opening_pct.min(100));
+    let status = status.min(100);
+    let setpoint = setpoint.min(100);
 
     let cx = x0 + w * 0.5;
     let cy = y0 + h * 0.66;
@@ -588,7 +665,7 @@ pub fn paint_control_valve_symbol(bounds: Bounds<Pixels>, opening_pct: u8, windo
         window,
     );
 
-    // Semicircular pneumatic diaphragm dome
+    // Semicircular pneumatic diaphragm dome reflecting setpoint
     const SEGMENTS: usize = 16;
     let mut dome_pts = Vec::with_capacity(SEGMENTS + 1);
     for i in 0..=SEGMENTS {
@@ -602,7 +679,7 @@ pub fn paint_control_valve_symbol(bounds: Bounds<Pixels>, opening_pct: u8, windo
     let mut dome_fill = PathBuilder::fill();
     dome_fill.add_polygon(&dome_pts, true);
     if let Ok(path) = dome_fill.build() {
-        window.paint_path(path, rgb(0x1f2636));
+        window.paint_path(path, pct_fill_color(setpoint));
     }
 
     let mut dome_stroke = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
@@ -613,10 +690,10 @@ pub fn paint_control_valve_symbol(bounds: Bounds<Pixels>, opening_pct: u8, windo
     }));
     dome_stroke.add_polygon(&dome_pts, true);
     if let Ok(path) = dome_stroke.build() {
-        window.paint_path(path, status.stroke_color());
+        window.paint_path(path, pct_stroke_color(setpoint));
     }
 
-    // Two opposing bowtie triangles
+    // Two opposing bowtie triangles reflecting actual status
     let left_tri = [
         point(px(cx - half_w), px(cy - half_h)),
         point(px(cx), px(cy)),
@@ -628,8 +705,8 @@ pub fn paint_control_valve_symbol(bounds: Bounds<Pixels>, opening_pct: u8, windo
         point(px(cx + half_w), px(cy + half_h)),
     ];
 
-    let fill_color = status.fill_color();
-    let stroke_color = status.stroke_color();
+    let fill_color = pct_fill_color(status);
+    let stroke_color = pct_stroke_color(status);
 
     for tri in [&left_tri, &right_tri] {
         let mut fill = PathBuilder::fill();

@@ -1,7 +1,8 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
-    App, Context, Entity, FontWeight, MouseButton, Window, div, prelude::*, px, rgb,
+    App, Context, Entity, FontWeight, MouseButton, Subscription, Task, Window, div, prelude::*, px,
+    rgb,
 };
 
 use crate::components::{ControlValve, Valve, ValveState};
@@ -12,6 +13,8 @@ pub struct TestScreen {
     on_back: Rc<dyn Fn(&mut Window, &mut App)>,
     valve: Entity<Valve>,
     control_valve: Entity<ControlValve>,
+    _cv_subscription: Subscription,
+    _cv_travel_task: Option<Task<()>>,
 }
 
 impl TestScreen {
@@ -22,10 +25,43 @@ impl TestScreen {
         let valve = cx.new(|_| Valve::new("V-101", ValveState::Closed));
         let control_valve = cx.new(|_| ControlValve::new("CV-102", 50));
 
+        // Emulate actuator travel: when a new setpoint is applied to CV-102,
+        // smoothly step its actual status toward the setpoint.
+        let cv_subscription = cx.subscribe(&control_valve, |this, cv, &target_sp, cx| {
+            let cv_weak = cv.downgrade();
+            this._cv_travel_task = Some(cx.spawn(async move |_this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+                    let done = cv_weak
+                        .update(cx, |cv, cx| {
+                            let current = cv.status();
+                            if current == target_sp {
+                                return true;
+                            }
+                            let next = if current < target_sp {
+                                current.saturating_add(5).min(target_sp)
+                            } else {
+                                current.saturating_sub(5).max(target_sp)
+                            };
+                            cv.set_status(next, cx);
+                            next == target_sp
+                        })
+                        .unwrap_or(true);
+                    if done {
+                        break;
+                    }
+                }
+            }));
+        });
+
         Self {
             on_back: Rc::new(on_back),
             valve,
             control_valve,
+            _cv_subscription: cv_subscription,
+            _cv_travel_task: None,
         }
     }
 }
@@ -85,12 +121,17 @@ impl Render for TestScreen {
                     .flex_1()
                     .w_full()
                     .flex()
-                    .flex_row()
                     .items_center()
                     .justify_center()
-                    .gap(px(72.0))
-                    .child(self.valve.clone())
-                    .child(self.control_valve.clone()),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_start()
+                            .gap(px(72.0))
+                            .child(self.valve.clone())
+                            .child(self.control_valve.clone()),
+                    ),
             )
     }
 }

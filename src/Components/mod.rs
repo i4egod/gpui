@@ -1,7 +1,7 @@
-pub mod control_valve;
-pub mod valve;
+#[path = "Valves/mod.rs"]
+pub mod valves;
 
 #[allow(unused_imports)]
-pub use control_valve::{ControlValve, ControlValveStatus, paint_control_valve_symbol};
-#[allow(unused_imports)]
-pub use valve::{Valve, ValveCommand, ValveState, paint_valve_symbol};
+pub use valves::{
+    ControlValve, Valve, ValveCommand, ValveState, paint_control_valve_symbol, paint_valve_symbol,
+};
