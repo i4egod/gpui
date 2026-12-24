@@ -21,6 +21,12 @@ use valve::{ValveState, valve_mimic};
 use weather::{CITIES, CurrentWeather, WeatherClient};
 use websocket::{ECHO_WS_URL, EchoResponse};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Screen {
+    Main,
+    Mnemoscheme,
+}
+
 enum WeatherState {
     Idle,
     Loading,
@@ -36,6 +42,7 @@ enum EchoState {
 }
 
 struct Counter {
+    screen: Screen,
     count: i64,
     city_index: usize,
     weather: WeatherState,
@@ -56,6 +63,7 @@ struct Counter {
 impl Counter {
     fn new() -> Self {
         Self {
+            screen: Screen::Main,
             count: 0,
             city_index: 0,
             weather: WeatherState::Idle,
@@ -71,6 +79,15 @@ impl Counter {
             control_valve_keypad_buffer: "50".to_string(),
             control_valve_keypad_replace: true,
             control_valve_bounds: Rc::new(Cell::new(None)),
+        }
+    }
+
+    fn navigate_to(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        if self.screen != screen {
+            self.screen = screen;
+            self.valve_popup_open = false;
+            self.control_valve_keypad_open = false;
+            cx.notify();
         }
     }
 
@@ -467,26 +484,141 @@ impl Render for Counter {
                 .child(message.clone()),
         };
 
-        div()
-            .size_full()
-            .relative()
-            .bg(rgb(0x0f1117))
-            .text_color(rgb(0xf8fafc))
-            .child(
-                div()
-                    .id("root-scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_3()
-                    .py_4()
-                    .px_4()
-                    .child(
+        let page_content = match self.screen {
+            Screen::Mnemoscheme => div()
+                .id("mnemoscheme-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_3()
+                        .py_4()
+                        .px_4()
+                        .child(
+                            div()
+                                .w_full()
+                                .max_w(px(360.0))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .id("back-to-main-link")
+                                        .py_2()
+                                        .px_3()
+                                        .rounded_xl()
+                                        .bg(rgb(0x181b24))
+                                        .hover(|style| style.bg(rgb(0x232836)))
+                                        .active(|style| style.bg(rgb(0x141720)))
+                                        .border_1()
+                                        .border_color(rgb(0x2a2f3e))
+                                        .cursor_pointer()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0x93c5fd))
+                                        .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.navigate_to(Screen::Main, cx);
+                                        }))
+                                        .child("<- Main"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_base()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xf8fafc))
+                                                .child("Mnemoscheme"),
+                                        )
+                                        .child(
+                                            div()
+                                                .py(px(2.0))
+                                                .px_2()
+                                                .rounded_md()
+                                                .bg(rgb(0x1e293b))
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0x38bdf8))
+                                                .child("SCADA"),
+                                        ),
+                                ),
+                        )
+                        .child(self.render_valve_card(cx))
+                        .child(self.render_control_valve_card(cx)),
+                )
+                .into_any_element(),
+            Screen::Main => div()
+                .id("root-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_3()
+                        .py_4()
+                        .px_4()
+                        .child(
+                            div()
+                                .id("open-mnemoscheme-link")
+                                .w_full()
+                                .max_w(px(360.0))
+                                .py_3()
+                                .px_4()
+                                .rounded_2xl()
+                                .bg(rgb(0x181b24))
+                                .hover(|style| style.bg(rgb(0x1f2535)))
+                                .active(|style| style.bg(rgb(0x141824)))
+                                .border_1()
+                                .border_color(rgb(0x38bdf8))
+                                .cursor_pointer()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.navigate_to(Screen::Mnemoscheme, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xe2e8f0))
+                                                .child("Mnemoscheme"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(0x94a3b8))
+                                                .child("Valve FV-101 & Control Valve CV-102"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0x38bdf8))
+                                        .child("Open ->"),
+                                ),
+                        )
+                        .child(
                         div()
                             .flex()
                             .flex_col()
@@ -770,8 +902,16 @@ impl Render for Counter {
                     )
                     .child(self.render_valve_card(cx))
                     .child(self.render_control_valve_card(cx)),
-                ),
-            )
+                )
+                .into_any_element(),
+        };
+
+        div()
+            .size_full()
+            .relative()
+            .bg(rgb(0x0f1117))
+            .text_color(rgb(0xf8fafc))
+            .child(page_content)
             .when(self.valve_popup_open, |root| {
                 root.child(self.render_valve_popup(cx))
             })
