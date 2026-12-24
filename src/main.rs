@@ -1,7 +1,11 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 
+#[path = "Components/mod.rs"]
+mod components;
 mod control_valve;
 mod mnemoscheme_process;
+#[path = "Screens/mod.rs"]
+mod screens;
 mod valve;
 mod weather;
 mod websocket;
@@ -19,6 +23,7 @@ use gpui::{
 
 use control_valve::{ControlValveStatus, control_valve_mimic};
 use mnemoscheme_process::ProcessMnemoscheme;
+use screens::TestScreen;
 use valve::{ValveState, valve_mimic};
 use weather::{CITIES, CurrentWeather, WeatherClient};
 use websocket::{ECHO_WS_URL, EchoResponse};
@@ -28,6 +33,7 @@ enum Screen {
     Main,
     Mnemoscheme,
     ProcessMnemoscheme,
+    Test,
 }
 
 enum WeatherState {
@@ -47,6 +53,7 @@ enum EchoState {
 struct Counter {
     screen: Screen,
     process_mnemoscheme: Entity<ProcessMnemoscheme>,
+    test_screen: Entity<TestScreen>,
     count: i64,
     city_index: usize,
     weather: WeatherState,
@@ -66,18 +73,31 @@ struct Counter {
 
 impl Counter {
     fn new(cx: &mut Context<Self>) -> Self {
-        let weak = cx.weak_entity();
+        let weak_process = cx.weak_entity();
         let process_mnemoscheme = cx.new(|_| {
             ProcessMnemoscheme::new(move |_window, cx| {
-                let _ = weak.update(cx, |this, cx| {
+                let _ = weak_process.update(cx, |this, cx| {
                     this.navigate_to(Screen::Main, cx);
                 });
             })
         });
 
+        let weak_test = cx.weak_entity();
+        let test_screen = cx.new(|cx| {
+            TestScreen::new(
+                move |_window, cx| {
+                    let _ = weak_test.update(cx, |this, cx| {
+                        this.navigate_to(Screen::Main, cx);
+                    });
+                },
+                cx,
+            )
+        });
+
         Self {
             screen: Screen::Main,
             process_mnemoscheme,
+            test_screen,
             count: 0,
             city_index: 0,
             weather: WeatherState::Idle,
@@ -499,6 +519,7 @@ impl Render for Counter {
         };
 
         let page_content = match self.screen {
+            Screen::Test => self.test_screen.clone().into_any_element(),
             Screen::ProcessMnemoscheme => self.process_mnemoscheme.clone().into_any_element(),
             Screen::Mnemoscheme => div()
                 .id("mnemoscheme-scroll")
@@ -678,6 +699,54 @@ impl Render for Counter {
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(0x4ade80))
+                                        .child("Open ->"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("open-test-mnemoscheme-link")
+                                .w_full()
+                                .max_w(px(360.0))
+                                .py_3()
+                                .px_4()
+                                .rounded_2xl()
+                                .bg(rgb(0x181b24))
+                                .hover(|style| style.bg(rgb(0x1f2535)))
+                                .active(|style| style.bg(rgb(0x141824)))
+                                .border_1()
+                                .border_color(rgb(0xfacc15))
+                                .cursor_pointer()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.navigate_to(Screen::Test, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xe2e8f0))
+                                                .child("Mnemoscheme #3 · Test"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(0x94a3b8))
+                                                .child("Component Emulator: Valve & Control Valve"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xfacc15))
                                         .child("Open ->"),
                                 ),
                         )
