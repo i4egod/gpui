@@ -1,19 +1,22 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 
+mod control_valve;
 mod valve;
 mod weather;
 mod websocket;
 
-use std::time::Duration;
+use std::{cell::Cell, rc::Rc, time::Duration};
 #[cfg(target_family = "wasm")]
-use std::{borrow::Cow, rc::Rc, sync::Arc};
+use std::{borrow::Cow, sync::Arc};
 
 use futures::FutureExt as _;
 use gpui::{
-    App, ClickEvent, Context, FontWeight, MouseButton, Task, Window, WindowOptions, div,
-    prelude::*, px, rgb,
+    Anchor, App, Bounds, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Pixels,
+    Task, Window, WindowOptions, anchored, canvas, deferred, div, point, prelude::*, px, relative,
+    rgb,
 };
 
+use control_valve::{ControlValveStatus, control_valve_mimic};
 use valve::{ValveState, valve_mimic};
 use weather::{CITIES, CurrentWeather, WeatherClient};
 use websocket::{ECHO_WS_URL, EchoResponse};
@@ -41,6 +44,11 @@ struct Counter {
     echo: EchoState,
     _echo_task: Option<Task<()>>,
     valve: ValveState,
+    control_valve_pct: u8,
+    control_valve_keypad_open: bool,
+    control_valve_keypad_buffer: String,
+    control_valve_keypad_replace: bool,
+    control_valve_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl Counter {
@@ -54,6 +62,11 @@ impl Counter {
             echo: EchoState::Idle,
             _echo_task: None,
             valve: ValveState::Closed,
+            control_valve_pct: 50,
+            control_valve_keypad_open: false,
+            control_valve_keypad_buffer: "50".to_string(),
+            control_valve_keypad_replace: true,
+            control_valve_bounds: Rc::new(Cell::new(None)),
         }
     }
 
@@ -79,6 +92,97 @@ impl Counter {
             self.valve = ValveState::Closed;
             cx.notify();
         }
+    }
+
+    fn toggle_control_valve_keypad(
+        &mut self,
+        _event: &ClickEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.control_valve_keypad_open {
+            self.control_valve_keypad_open = false;
+        } else {
+            self.control_valve_keypad_open = true;
+            self.control_valve_keypad_buffer = self.control_valve_pct.to_string();
+            self.control_valve_keypad_replace = true;
+        }
+        cx.notify();
+    }
+
+    fn close_control_valve_keypad(&mut self, cx: &mut Context<Self>) {
+        if self.control_valve_keypad_open {
+            self.control_valve_keypad_open = false;
+            cx.notify();
+        }
+    }
+
+    fn handle_keypad_mouse_down_out(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(bounds) = self.control_valve_bounds.get()
+            && bounds.contains(&event.position)
+        {
+            return;
+        }
+        self.close_control_valve_keypad(cx);
+    }
+
+    fn keypad_digit(&mut self, digit: char, cx: &mut Context<Self>) {
+        if self.control_valve_keypad_replace {
+            self.control_valve_keypad_buffer.clear();
+            self.control_valve_keypad_replace = false;
+        }
+        if self.control_valve_keypad_buffer == "0" {
+            self.control_valve_keypad_buffer.clear();
+        }
+        if self.control_valve_keypad_buffer.len() < 3 {
+            let mut candidate = self.control_valve_keypad_buffer.clone();
+            candidate.push(digit);
+            if let Ok(value) = candidate.parse::<u16>() {
+                self.control_valve_keypad_buffer = value.min(100).to_string();
+            }
+        }
+        cx.notify();
+    }
+
+    fn keypad_backspace(&mut self, cx: &mut Context<Self>) {
+        if self.control_valve_keypad_replace {
+            self.control_valve_keypad_buffer = "0".to_string();
+            self.control_valve_keypad_replace = false;
+        } else {
+            self.control_valve_keypad_buffer.pop();
+            if self.control_valve_keypad_buffer.is_empty() {
+                self.control_valve_keypad_buffer.push('0');
+            }
+        }
+        cx.notify();
+    }
+
+    fn keypad_clear(&mut self, cx: &mut Context<Self>) {
+        self.control_valve_keypad_buffer = "0".to_string();
+        self.control_valve_keypad_replace = true;
+        cx.notify();
+    }
+
+    fn keypad_preset(&mut self, percent: u8, cx: &mut Context<Self>) {
+        self.control_valve_keypad_buffer = percent.min(100).to_string();
+        self.control_valve_keypad_replace = true;
+        cx.notify();
+    }
+
+    fn keypad_apply(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let parsed = self
+            .control_valve_keypad_buffer
+            .parse::<u16>()
+            .unwrap_or(0)
+            .min(100) as u8;
+        self.control_valve_pct = parsed;
+        self.control_valve_keypad_open = false;
+        cx.notify();
     }
 
     fn select_city(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -327,14 +431,18 @@ impl Render for Counter {
         };
 
         div()
-            .id("root-scroll")
             .size_full()
-            .overflow_y_scroll()
+            .relative()
             .bg(rgb(0x0f1117))
             .text_color(rgb(0xf8fafc))
             .child(
                 div()
-                    .w_full()
+                    .id("root-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .w_full()
                     .flex()
                     .flex_col()
                     .items_center()
@@ -623,8 +731,13 @@ impl Render for Counter {
                                     }),
                             ),
                     )
-                    .child(self.render_valve_card(cx)),
+                    .child(self.render_valve_card(cx))
+                    .child(self.render_control_valve_card(cx)),
+                ),
             )
+            .when(self.control_valve_keypad_open, |root| {
+                root.child(self.render_control_valve_popup(cx))
+            })
     }
 }
 
@@ -828,6 +941,514 @@ impl Counter {
                             ),
                     ),
             )
+    }
+
+    fn render_control_valve_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let pct = self.control_valve_pct.min(100);
+        let status = ControlValveStatus::from_percent(pct);
+        let keypad_open = self.control_valve_keypad_open;
+
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .w_full()
+            .max_w(px(360.0))
+            .p_4()
+            .rounded_2xl()
+            .bg(rgb(0x181b24))
+            .border_1()
+            .border_color(rgb(0x2a2f3e))
+            .shadow_lg()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xe2e8f0))
+                                    .child("Control Valve CV-102"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x64748b))
+                                    .child("SCADA / HMI"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px_2()
+                            .py(px(2.0))
+                            .rounded_full()
+                            .bg(status.badge_bg_color())
+                            .border_1()
+                            .border_color(status.badge_border_color())
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .size(px(7.0))
+                                    .rounded_full()
+                                    .bg(status.fill_color()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(status.badge_text_color())
+                                    .child(status.label()),
+                            ),
+                    ),
+            )
+            .child({
+                let row_bounds = Rc::clone(&self.control_valve_bounds);
+                div()
+                    .relative()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_stretch()
+                    .gap_3()
+                    .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                row_bounds.set(Some(bounds));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(
+                        div()
+                            .id("control-valve-trigger")
+                            .relative()
+                            .flex_1()
+                            .h(px(112.0))
+                            .rounded_xl()
+                            .overflow_hidden()
+                            .bg(rgb(0x11131a))
+                            .border_1()
+                            .border_color(if keypad_open {
+                                status.fill_color()
+                            } else {
+                                rgb(0x232836)
+                            })
+                            .hover(move |style| {
+                                style.border_color(if keypad_open {
+                                    status.stroke_color()
+                                } else {
+                                    rgb(0x475569)
+                                })
+                            })
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(Self::toggle_control_valve_keypad))
+                            .child(control_valve_mimic(pct))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_1()
+                                    .left_2()
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0x64748b))
+                                    .child("MIMIC"),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom_1()
+                                    .right_2()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0x64748b))
+                                    .child(if keypad_open {
+                                        "Editing..."
+                                    } else {
+                                        "Click to set"
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("control-valve-readout")
+                            .w(px(104.0))
+                            .px_3()
+                            .py_2()
+                            .rounded_xl()
+                            .bg(rgb(0x11131a))
+                            .border_1()
+                            .border_color(rgb(0x232836))
+                            .hover(|style| style.border_color(rgb(0x475569)))
+                            .cursor_pointer()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_between()
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(Self::toggle_control_valve_keypad))
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0x64748b))
+                                    .child("OPENING"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(28.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(status.badge_text_color())
+                                    .child(format!("{pct}%")),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(6.0))
+                                    .rounded_full()
+                                    .overflow_hidden()
+                                    .bg(rgb(0x1e293b))
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(f32::from(pct) / 100.0))
+                                            .rounded_full()
+                                            .bg(status.fill_color()),
+                                    ),
+                            ),
+                    )
+            })
+    }
+
+    fn render_control_valve_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let preview_pct = self
+            .control_valve_keypad_buffer
+            .parse::<u16>()
+            .unwrap_or(0)
+            .min(100) as u8;
+        let preview_status = ControlValveStatus::from_percent(preview_pct);
+
+        let digit_button = |digit: char| {
+            div()
+                .id(("cv-key-digit", digit as usize))
+                .flex_1()
+                .h(px(36.0))
+                .rounded_lg()
+                .bg(rgb(0x232836))
+                .hover(|style| style.bg(rgb(0x323a4f)))
+                .active(|style| style.bg(rgb(0x1b202c)))
+                .border_1()
+                .border_color(rgb(0x333c52))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(0xf1f5f9))
+                .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.keypad_digit(digit, cx);
+                }))
+                .child(digit.to_string())
+        };
+
+        let preset_button = |percent: u8, bg: u32, hover_bg: u32, border: u32, text: u32| {
+            div()
+                .id(("cv-key-preset", usize::from(percent)))
+                .flex_1()
+                .py_1()
+                .rounded_lg()
+                .bg(rgb(bg))
+                .hover(move |style| style.bg(rgb(hover_bg)))
+                .border_1()
+                .border_color(rgb(border))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(text))
+                .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.keypad_preset(percent, cx);
+                }))
+                .child(format!("{percent}%"))
+        };
+
+        let popup_panel = div()
+            .id("cv-keypad-popup")
+            .occlude()
+            .w(px(228.0))
+            .p_3()
+            .rounded_2xl()
+            .bg(rgb(0x181b24))
+            .border_1()
+            .border_color(rgb(0x3b445c))
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+            .on_mouse_down_out(cx.listener(Self::handle_keypad_mouse_down_out))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xe2e8f0))
+                            .child("CV-102 Setpoint"),
+                    )
+                    .child(
+                        div()
+                            .id("cv-keypad-close")
+                            .size(px(24.0))
+                            .rounded_md()
+                            .bg(rgb(0x232836))
+                            .hover(|style| style.bg(rgb(0x333c52)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0x94a3b8))
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_control_valve_keypad(cx);
+                            }))
+                            .child("X"),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .rounded_xl()
+                    .bg(rgb(0x0d1017))
+                    .border_1()
+                    .border_color(preview_status.badge_border_color())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .size(px(8.0))
+                                    .rounded_full()
+                                    .bg(preview_status.fill_color()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x64748b))
+                                    .child("0-100%"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(24.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(preview_status.badge_text_color())
+                            .child(format!("{preview_pct}%")),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .gap_1p5()
+                    .child(preset_button(0, 0x2a1419, 0x3f1d24, 0x7f1d1d, 0xfca5a5))
+                    .child(preset_button(50, 0x272110, 0x3b3117, 0x854d0e, 0xfde047))
+                    .child(preset_button(100, 0x12261e, 0x1a382b, 0x166534, 0x86efac)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .gap_1p5()
+                            .child(digit_button('7'))
+                            .child(digit_button('8'))
+                            .child(digit_button('9')),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .gap_1p5()
+                            .child(digit_button('4'))
+                            .child(digit_button('5'))
+                            .child(digit_button('6')),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .gap_1p5()
+                            .child(digit_button('1'))
+                            .child(digit_button('2'))
+                            .child(digit_button('3')),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .id("cv-key-clear")
+                                    .flex_1()
+                                    .h(px(36.0))
+                                    .rounded_lg()
+                                    .bg(rgb(0x2a1c21))
+                                    .hover(|style| style.bg(rgb(0x3f262e)))
+                                    .active(|style| style.bg(rgb(0x211519)))
+                                    .border_1()
+                                    .border_color(rgb(0x5c2b36))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xfca5a5))
+                                    .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.keypad_clear(cx);
+                                    }))
+                                    .child("C"),
+                            )
+                            .child(digit_button('0'))
+                            .child(
+                                div()
+                                    .id("cv-key-backspace")
+                                    .flex_1()
+                                    .h(px(36.0))
+                                    .rounded_lg()
+                                    .bg(rgb(0x272c3a))
+                                    .hover(|style| style.bg(rgb(0x363d50)))
+                                    .active(|style| style.bg(rgb(0x1f2430)))
+                                    .border_1()
+                                    .border_color(rgb(0x3a4154))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xcbd5e1))
+                                    .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.keypad_backspace(cx);
+                                    }))
+                                    .child("<-"),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("cv-keypad-cancel")
+                            .flex_1()
+                            .py_2()
+                            .rounded_xl()
+                            .bg(rgb(0x272c3a))
+                            .hover(|style| style.bg(rgb(0x363d50)))
+                            .active(|style| style.bg(rgb(0x1f2430)))
+                            .border_1()
+                            .border_color(rgb(0x3a4154))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xe2e8f0))
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_control_valve_keypad(cx);
+                            }))
+                            .child("Cancel"),
+                    )
+                    .child(
+                        div()
+                            .id("cv-keypad-apply")
+                            .flex_1()
+                            .py_2()
+                            .rounded_xl()
+                            .bg(rgb(0x4f46e5))
+                            .hover(|style| style.bg(rgb(0x6366f1)))
+                            .active(|style| style.bg(rgb(0x4338ca)))
+                            .border_1()
+                            .border_color(rgb(0x6366f1))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(Self::keypad_apply))
+                            .child("Apply"),
+                    ),
+            );
+
+        let mut anchor_el = anchored()
+            .anchor(Anchor::TopLeft)
+            .snap_to_window_with_margin(px(12.0));
+        if let Some(target_bounds) = self.control_valve_bounds.get() {
+            anchor_el = anchor_el
+                .attach(target_bounds, Anchor::TopRight)
+                .offset(point(px(12.0), px(-16.0)));
+        }
+
+        deferred(anchor_el.child(popup_panel)).with_priority(10)
     }
 }
 
