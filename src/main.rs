@@ -44,6 +44,8 @@ struct Counter {
     echo: EchoState,
     _echo_task: Option<Task<()>>,
     valve: ValveState,
+    valve_popup_open: bool,
+    valve_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     control_valve_pct: u8,
     control_valve_keypad_open: bool,
     control_valve_keypad_buffer: String,
@@ -62,6 +64,8 @@ impl Counter {
             echo: EchoState::Idle,
             _echo_task: None,
             valve: ValveState::Closed,
+            valve_popup_open: false,
+            valve_bounds: Rc::new(Cell::new(None)),
             control_valve_pct: 50,
             control_valve_keypad_open: false,
             control_valve_keypad_buffer: "50".to_string(),
@@ -81,17 +85,49 @@ impl Counter {
     }
 
     fn open_valve(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.valve != ValveState::Open {
-            self.valve = ValveState::Open;
+        self.valve = ValveState::Open;
+        self.valve_popup_open = false;
+        cx.notify();
+    }
+
+    fn close_valve(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.valve = ValveState::Closed;
+        self.valve_popup_open = false;
+        cx.notify();
+    }
+
+    fn toggle_valve_popup(
+        &mut self,
+        _event: &ClickEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.valve_popup_open = !self.valve_popup_open;
+        if self.valve_popup_open {
+            self.control_valve_keypad_open = false;
+        }
+        cx.notify();
+    }
+
+    fn close_valve_popup(&mut self, cx: &mut Context<Self>) {
+        if self.valve_popup_open {
+            self.valve_popup_open = false;
             cx.notify();
         }
     }
 
-    fn close_valve(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.valve != ValveState::Closed {
-            self.valve = ValveState::Closed;
-            cx.notify();
+    fn handle_valve_popup_mouse_down_out(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(bounds) = self.valve_bounds.get()
+            && bounds.contains(&event.position)
+        {
+            return;
         }
+        self.close_valve_popup(cx);
     }
 
     fn toggle_control_valve_keypad(
@@ -103,6 +139,7 @@ impl Counter {
         if self.control_valve_keypad_open {
             self.control_valve_keypad_open = false;
         } else {
+            self.valve_popup_open = false;
             self.control_valve_keypad_open = true;
             self.control_valve_keypad_buffer = self.control_valve_pct.to_string();
             self.control_valve_keypad_replace = true;
@@ -735,6 +772,9 @@ impl Render for Counter {
                     .child(self.render_control_valve_card(cx)),
                 ),
             )
+            .when(self.valve_popup_open, |root| {
+                root.child(self.render_valve_popup(cx))
+            })
             .when(self.control_valve_keypad_open, |root| {
                 root.child(self.render_control_valve_popup(cx))
             })
@@ -743,7 +783,9 @@ impl Render for Counter {
 
 impl Counter {
     fn render_valve_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let valve_open = self.valve.is_open();
+        let valve = self.valve;
+        let valve_open = valve.is_open();
+        let popup_open = self.valve_popup_open;
 
         div()
             .flex()
@@ -790,9 +832,9 @@ impl Counter {
                             .px_2()
                             .py(px(2.0))
                             .rounded_full()
-                            .bg(self.valve.badge_bg_color())
+                            .bg(valve.badge_bg_color())
                             .border_1()
-                            .border_color(self.valve.badge_border_color())
+                            .border_color(valve.badge_border_color())
                             .flex()
                             .flex_row()
                             .items_center()
@@ -801,35 +843,62 @@ impl Counter {
                                 div()
                                     .size(px(7.0))
                                     .rounded_full()
-                                    .bg(self.valve.fill_color()),
+                                    .bg(valve.fill_color()),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(self.valve.badge_text_color())
-                                    .child(self.valve.label()),
+                                    .text_color(valve.badge_text_color())
+                                    .child(valve.label()),
                             ),
                     ),
             )
-            .child(
+            .child({
+                let row_bounds = Rc::clone(&self.valve_bounds);
                 div()
+                    .relative()
                     .w_full()
                     .flex()
                     .flex_row()
                     .items_stretch()
                     .gap_3()
                     .child(
+                        canvas(
+                            move |bounds, _, _| {
+                                row_bounds.set(Some(bounds));
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
+                    .child(
                         div()
+                            .id("valve-trigger")
                             .relative()
                             .flex_1()
-                            .h(px(108.0))
+                            .h(px(112.0))
                             .rounded_xl()
                             .overflow_hidden()
                             .bg(rgb(0x11131a))
                             .border_1()
-                            .border_color(rgb(0x232836))
-                            .child(valve_mimic(self.valve))
+                            .border_color(if popup_open {
+                                valve.fill_color()
+                            } else {
+                                rgb(0x232836)
+                            })
+                            .hover(move |style| {
+                                style.border_color(if popup_open {
+                                    valve.stroke_color()
+                                } else {
+                                    rgb(0x475569)
+                                })
+                            })
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(Self::toggle_valve_popup))
+                            .child(valve_mimic(valve))
                             .child(
                                 div()
                                     .absolute()
@@ -839,108 +908,276 @@ impl Counter {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(0x64748b))
                                     .child("MIMIC"),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom_1()
+                                    .right_2()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0x64748b))
+                                    .child(if popup_open {
+                                        "Editing..."
+                                    } else {
+                                        "Click to set"
+                                    }),
                             ),
                     )
                     .child(
                         div()
+                            .id("valve-readout")
                             .w(px(104.0))
+                            .px_3()
+                            .py_2()
+                            .rounded_xl()
+                            .bg(rgb(0x11131a))
+                            .border_1()
+                            .border_color(rgb(0x232836))
+                            .hover(|style| style.border_color(rgb(0x475569)))
+                            .cursor_pointer()
                             .flex()
                             .flex_col()
-                            .gap_2()
+                            .items_center()
+                            .justify_between()
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(Self::toggle_valve_popup))
                             .child(
                                 div()
-                                    .id("valve-open-btn")
-                                    .flex_1()
-                                    .px_3()
-                                    .rounded_xl()
-                                    .bg(if valve_open {
-                                        rgb(0x16a34a)
-                                    } else {
-                                        rgb(0x18241d)
-                                    })
-                                    .hover(move |style| {
-                                        style.bg(if valve_open {
-                                            rgb(0x22c55e)
-                                        } else {
-                                            rgb(0x203528)
-                                        })
-                                    })
-                                    .active(move |style| {
-                                        style.bg(if valve_open {
-                                            rgb(0x15803d)
-                                        } else {
-                                            rgb(0x141e18)
-                                        })
-                                    })
-                                    .border_1()
-                                    .border_color(if valve_open {
-                                        rgb(0x4ade80)
-                                    } else {
-                                        rgb(0x2d4a38)
-                                    })
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_sm()
+                                    .text_size(px(10.0))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if valve_open {
-                                        rgb(0xffffff)
-                                    } else {
-                                        rgb(0x86efac)
-                                    })
-                                    .on_mouse_down(MouseButton::Left, |_, _, _| {})
-                                    .on_click(cx.listener(Self::open_valve))
-                                    .child("Open"),
+                                    .text_color(rgb(0x64748b))
+                                    .child("STATUS"),
                             )
                             .child(
                                 div()
-                                    .id("valve-close-btn")
-                                    .flex_1()
-                                    .px_3()
-                                    .rounded_xl()
-                                    .bg(if !valve_open {
-                                        rgb(0xeab308)
-                                    } else {
-                                        rgb(0x262112)
-                                    })
-                                    .hover(move |style| {
-                                        style.bg(if !valve_open {
-                                            rgb(0xfacc15)
-                                        } else {
-                                            rgb(0x372f18)
-                                        })
-                                    })
-                                    .active(move |style| {
-                                        style.bg(if !valve_open {
-                                            rgb(0xca8a04)
-                                        } else {
-                                            rgb(0x1f1b0f)
-                                        })
-                                    })
-                                    .border_1()
-                                    .border_color(if !valve_open {
-                                        rgb(0xfef08a)
-                                    } else {
-                                        rgb(0x52451c)
-                                    })
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_sm()
+                                    .text_size(px(18.0))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if !valve_open {
-                                        rgb(0x11131a)
-                                    } else {
-                                        rgb(0xfde047)
-                                    })
-                                    .on_mouse_down(MouseButton::Left, |_, _, _| {})
-                                    .on_click(cx.listener(Self::close_valve))
-                                    .child("Close"),
+                                    .text_color(valve.badge_text_color())
+                                    .child(valve.label()),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(6.0))
+                                    .rounded_full()
+                                    .overflow_hidden()
+                                    .bg(rgb(0x1e293b))
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(if valve_open { 1.0 } else { 0.0 }))
+                                            .rounded_full()
+                                            .bg(valve.fill_color()),
+                                    ),
                             ),
+                    )
+            })
+    }
+
+    fn render_valve_popup(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let valve = self.valve;
+        let valve_open = valve.is_open();
+
+        let popup_panel = div()
+            .id("valve-control-popup")
+            .occlude()
+            .w(px(208.0))
+            .p_3()
+            .rounded_2xl()
+            .bg(rgb(0x181b24))
+            .border_1()
+            .border_color(rgb(0x3b445c))
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap_2p5()
+            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+            .on_mouse_down_out(cx.listener(Self::handle_valve_popup_mouse_down_out))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xe2e8f0))
+                            .child("FV-101 Control"),
+                    )
+                    .child(
+                        div()
+                            .id("valve-popup-close")
+                            .size(px(24.0))
+                            .rounded_md()
+                            .bg(rgb(0x232836))
+                            .hover(|style| style.bg(rgb(0x333c52)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0x94a3b8))
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_valve_popup(cx);
+                            }))
+                            .child("X"),
                     ),
             )
+            .child(
+                div()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .rounded_xl()
+                    .bg(rgb(0x0d1017))
+                    .border_1()
+                    .border_color(valve.badge_border_color())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .size(px(8.0))
+                                    .rounded_full()
+                                    .bg(valve.fill_color()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(0x64748b))
+                                    .child("STATUS"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(valve.badge_text_color())
+                            .child(valve.label()),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("valve-open-btn")
+                            .flex_1()
+                            .py_2p5()
+                            .rounded_xl()
+                            .bg(if valve_open {
+                                rgb(0x16a34a)
+                            } else {
+                                rgb(0x18241d)
+                            })
+                            .hover(move |style| {
+                                style.bg(if valve_open {
+                                    rgb(0x22c55e)
+                                } else {
+                                    rgb(0x203528)
+                                })
+                            })
+                            .active(move |style| {
+                                style.bg(if valve_open {
+                                    rgb(0x15803d)
+                                } else {
+                                    rgb(0x141e18)
+                                })
+                            })
+                            .border_1()
+                            .border_color(if valve_open {
+                                rgb(0x4ade80)
+                            } else {
+                                rgb(0x2d4a38)
+                            })
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if valve_open {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(0x86efac)
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(Self::open_valve))
+                            .child("Open"),
+                    )
+                    .child(
+                        div()
+                            .id("valve-close-btn")
+                            .flex_1()
+                            .py_2p5()
+                            .rounded_xl()
+                            .bg(if !valve_open {
+                                rgb(0xdc2626)
+                            } else {
+                                rgb(0x2a1419)
+                            })
+                            .hover(move |style| {
+                                style.bg(if !valve_open {
+                                    rgb(0xef4444)
+                                } else {
+                                    rgb(0x3f1d24)
+                                })
+                            })
+                            .active(move |style| {
+                                style.bg(if !valve_open {
+                                    rgb(0xb91c1c)
+                                } else {
+                                    rgb(0x221014)
+                                })
+                            })
+                            .border_1()
+                            .border_color(if !valve_open {
+                                rgb(0xfca5a5)
+                            } else {
+                                rgb(0x7f1d1d)
+                            })
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if !valve_open {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(0xfca5a5)
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                            .on_click(cx.listener(Self::close_valve))
+                            .child("Close"),
+                    ),
+            );
+
+        let mut anchor_el = anchored()
+            .anchor(Anchor::TopLeft)
+            .snap_to_window_with_margin(px(12.0));
+        if let Some(target_bounds) = self.valve_bounds.get() {
+            anchor_el = anchor_el
+                .attach(target_bounds, Anchor::TopRight)
+                .offset(point(px(12.0), px(-12.0)));
+        }
+
+        deferred(anchor_el.child(popup_panel)).with_priority(10)
     }
 
     fn render_control_valve_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1107,7 +1344,7 @@ impl Counter {
                                     .text_size(px(10.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(0x64748b))
-                                    .child("OPENING"),
+                                    .child("STATUS"),
                             )
                             .child(
                                 div()

@@ -5,8 +5,8 @@ A lightweight Rust + **GPUI** (`gpui 0.3.0`) WebAssembly app (`wasm32-unknown-un
 - **Counter**: Interactive `- Decrease` and `+ Increase` buttons with dynamic color feedback.
 - **Weather API Client**: Fetches live current weather (temperature, condition, wind speed, humidity, and observation time) from the public [Open-Meteo API](https://open-meteo.com/) on button click using GPUI's `gpui_platform_web::FetchHttpClient`.
 - **WebSocket Echo Client**: Connects to `wss://echo.websocket.org` via `web_sys::WebSocket`, sends a test message containing the current counter value, and displays the echoed response with round-trip latency.
-- **SCADA / HMI Valve Mimic**: Vector P&ID schematic of a process valve (two opposing triangles with connected pipes rendered via GPUI `canvas` + `PathBuilder`) with side-by-side **Open** (green) and **Close** (yellow) operator controls.
-- **SCADA / HMI Control Valve (0–100%)**: Modulating control valve schematic with diaphragm actuator, opening percentage readout (`0%` red / `1–99%` yellow / `100%` green), and an anchored numeric keypad popup (`deferred` + `anchored`) opened by clicking the valve.
+- **SCADA / HMI Valve Mimic**: Vector P&ID schematic of a process valve (two opposing triangles with connected pipes rendered via GPUI `canvas` + `PathBuilder`), a live `STATUS` panel (`OPEN` green / `CLOSED` red), and an anchored **Open** / **Close** command popup opened by clicking the valve.
+- **SCADA / HMI Control Valve (0–100%)**: Modulating control valve schematic with diaphragm actuator, `STATUS` percentage readout (`0%` red / `1–99%` yellow / `100%` green), and an anchored numeric keypad popup (`deferred` + `anchored`) opened by clicking the valve.
 
 ## Live Demo
 

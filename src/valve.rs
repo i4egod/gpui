@@ -22,11 +22,11 @@ impl ValveState {
         }
     }
 
-    /// Primary body fill color: green when open, yellow when closed.
+    /// Primary body fill color: green when open, red when closed.
     pub fn fill_color(self) -> Rgba {
         match self {
             Self::Open => rgb(0x22c55e),
-            Self::Closed => rgb(0xfacc15),
+            Self::Closed => rgb(0xef4444),
         }
     }
 
@@ -34,7 +34,7 @@ impl ValveState {
     pub fn stroke_color(self) -> Rgba {
         match self {
             Self::Open => rgb(0x86efac),
-            Self::Closed => rgb(0xfef08a),
+            Self::Closed => rgb(0xfca5a5),
         }
     }
 
@@ -49,21 +49,21 @@ impl ValveState {
     pub fn badge_text_color(self) -> Rgba {
         match self {
             Self::Open => rgb(0x4ade80),
-            Self::Closed => rgb(0xfacc15),
+            Self::Closed => rgb(0xf87171),
         }
     }
 
     pub fn badge_bg_color(self) -> Rgba {
         match self {
             Self::Open => rgb(0x12261e),
-            Self::Closed => rgb(0x272110),
+            Self::Closed => rgb(0x2a1419),
         }
     }
 
     pub fn badge_border_color(self) -> Rgba {
         match self {
             Self::Open => rgb(0x166534),
-            Self::Closed => rgb(0x854d0e),
+            Self::Closed => rgb(0x991b1b),
         }
     }
 }
