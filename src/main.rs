@@ -1,6 +1,7 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 
 mod control_valve;
+mod mnemoscheme_process;
 mod valve;
 mod weather;
 mod websocket;
@@ -11,12 +12,13 @@ use std::{borrow::Cow, sync::Arc};
 
 use futures::FutureExt as _;
 use gpui::{
-    Anchor, App, Bounds, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Task, Window, WindowOptions, anchored, canvas, deferred, div, point, prelude::*, px, relative,
-    rgb,
+    Anchor, App, Bounds, ClickEvent, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
+    Pixels, Task, Window, WindowOptions, anchored, canvas, deferred, div, point, prelude::*, px,
+    relative, rgb,
 };
 
 use control_valve::{ControlValveStatus, control_valve_mimic};
+use mnemoscheme_process::ProcessMnemoscheme;
 use valve::{ValveState, valve_mimic};
 use weather::{CITIES, CurrentWeather, WeatherClient};
 use websocket::{ECHO_WS_URL, EchoResponse};
@@ -25,6 +27,7 @@ use websocket::{ECHO_WS_URL, EchoResponse};
 enum Screen {
     Main,
     Mnemoscheme,
+    ProcessMnemoscheme,
 }
 
 enum WeatherState {
@@ -43,6 +46,7 @@ enum EchoState {
 
 struct Counter {
     screen: Screen,
+    process_mnemoscheme: Entity<ProcessMnemoscheme>,
     count: i64,
     city_index: usize,
     weather: WeatherState,
@@ -61,9 +65,19 @@ struct Counter {
 }
 
 impl Counter {
-    fn new() -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let weak = cx.weak_entity();
+        let process_mnemoscheme = cx.new(|_| {
+            ProcessMnemoscheme::new(move |_window, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.navigate_to(Screen::Main, cx);
+                });
+            })
+        });
+
         Self {
             screen: Screen::Main,
+            process_mnemoscheme,
             count: 0,
             city_index: 0,
             weather: WeatherState::Idle,
@@ -485,6 +499,7 @@ impl Render for Counter {
         };
 
         let page_content = match self.screen {
+            Screen::ProcessMnemoscheme => self.process_mnemoscheme.clone().into_any_element(),
             Screen::Mnemoscheme => div()
                 .id("mnemoscheme-scroll")
                 .size_full()
@@ -615,6 +630,54 @@ impl Render for Counter {
                                         .text_sm()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(0x38bdf8))
+                                        .child("Open ->"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("open-process-mnemoscheme-link")
+                                .w_full()
+                                .max_w(px(360.0))
+                                .py_3()
+                                .px_4()
+                                .rounded_2xl()
+                                .bg(rgb(0x181b24))
+                                .hover(|style| style.bg(rgb(0x1f2535)))
+                                .active(|style| style.bg(rgb(0x141824)))
+                                .border_1()
+                                .border_color(rgb(0x22c55e))
+                                .cursor_pointer()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .on_mouse_down(MouseButton::Left, |_, _, _| {})
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.navigate_to(Screen::ProcessMnemoscheme, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xe2e8f0))
+                                                .child("Mnemoscheme #2 · Process Loop"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(0x94a3b8))
+                                                .child("TK-201 · Pump P-201 · XV-201 · CV-202"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0x4ade80))
                                         .child("Open ->"),
                                 ),
                         )
@@ -1868,7 +1931,7 @@ fn run_app(app: gpui::Application) {
             }
         };
 
-        cx.open_window(options, |_, cx| cx.new(|_| Counter::new()))
+        cx.open_window(options, |_, cx| cx.new(Counter::new))
             .detach_and_log_err(cx);
         cx.activate(true);
     });

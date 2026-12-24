@@ -8,6 +8,7 @@ A lightweight Rust + **GPUI** (`gpui 0.3.0`) WebAssembly app (`wasm32-unknown-un
 - **SCADA / HMI Valve Mimic**: Vector P&ID schematic of a process valve (two opposing triangles with connected pipes rendered via GPUI `canvas` + `PathBuilder`), a live `STATUS` panel (`OPEN` green / `CLOSED` red), and an anchored **Open** / **Close** command popup opened by clicking the valve.
 - **SCADA / HMI Control Valve (0–100%)**: Modulating control valve schematic with diaphragm actuator, `STATUS` percentage readout (`0%` red / `1–99%` yellow / `100%` green), and an anchored numeric keypad popup (`deferred` + `anchored`) opened by clicking the valve.
 - **Mnemoscheme Screen**: Dedicated view accessible via the link on the main screen containing only the 1 valve (`FV-101`) and 1 control valve (`CV-102`) with their interactive popups.
+- **Mnemoscheme #2 — Process Loop (`src/mnemoscheme_process.rs`)**: Standalone GPUI view rendering a unified SCADA P&ID pipeline (`TK-201` Storage Tank -> `P-201` Feed Pump -> `XV-201` Isolation Valve -> `CV-202` Control Valve) with live pressure/flow telemetry, dynamic pipeline flow coloring, equipment faceplates, and an `E-STOP` control.
 
 ## Live Demo
 
