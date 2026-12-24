@@ -62,13 +62,38 @@ impl ValveState {
     }
 }
 
+/// Command sent to a valve's actuator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValveCommand {
+    Open,
+    Close,
+}
+
+impl ValveCommand {
+    pub fn fill_color(self) -> Rgba {
+        match self {
+            Self::Open => rgb(0x22c55e),
+            Self::Close => rgb(0xef4444),
+        }
+    }
+
+    pub fn stroke_color(self) -> Rgba {
+        match self {
+            Self::Open => rgb(0x86efac),
+            Self::Close => rgb(0xfca5a5),
+        }
+    }
+}
+
 /// Reusable SCADA isolation valve ("кран") GPUI component.
 ///
-/// Renders only the bare vector valve symbol (bowtie triangles, stem, and T-handle)
-/// with no pipes or extra status panels, plus an anchored Open/Close command popup on click.
+/// Renders only the bare vector valve symbol (bowtie triangles, stem, and command-colored
+/// rectangular actuator) with its positional designation underneath, plus an anchored
+/// Open/Close command popup on click.
 pub struct Valve {
     tag: SharedString,
     state: ValveState,
+    command: Option<ValveCommand>,
     width: Pixels,
     height: Pixels,
     popup_open: bool,
@@ -82,8 +107,9 @@ impl Valve {
         Self {
             tag: tag.into(),
             state: initial_state,
+            command: None,
             width: px(84.0),
-            height: px(68.0),
+            height: px(76.0),
             popup_open: false,
             bounds: Rc::new(Cell::new(None)),
         }
@@ -97,8 +123,24 @@ impl Valve {
     }
 
     #[allow(dead_code)]
+    pub fn tag(&self) -> &SharedString {
+        &self.tag
+    }
+
+    #[allow(dead_code)]
     pub fn state(&self) -> ValveState {
         self.state
+    }
+
+    #[allow(dead_code)]
+    pub fn command(&self) -> Option<ValveCommand> {
+        self.command
+    }
+
+    #[allow(dead_code)]
+    pub fn set_command(&mut self, command: Option<ValveCommand>, cx: &mut Context<Self>) {
+        self.command = command;
+        cx.notify();
     }
 
     #[allow(dead_code)]
@@ -112,10 +154,12 @@ impl Valve {
     }
 
     fn open_valve(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.command = Some(ValveCommand::Open);
         self.set_state(ValveState::Open, cx);
     }
 
     fn close_valve(&mut self, _event: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.command = Some(ValveCommand::Close);
         self.set_state(ValveState::Closed, cx);
     }
 
@@ -177,7 +221,7 @@ impl Valve {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(0xe2e8f0))
-                            .child(format!("{} Control", self.tag)),
+                            .child(self.tag.clone()),
                     )
                     .child(
                         div()
@@ -309,34 +353,51 @@ impl Render for Valve {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let eid = cx.entity_id().as_u64() as usize;
         let state = self.state;
+        let command = self.command;
         let bounds_cell = Rc::clone(&self.bounds);
 
         div()
             .id(("comp-valve", eid))
             .relative()
-            .w(self.width)
-            .h(self.height)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, _| {})
             .on_click(cx.listener(Self::toggle_popup))
             .child(
-                canvas(
-                    move |bounds, _, _| {
-                        bounds_cell.set(Some(bounds));
-                    },
-                    move |bounds, _, window, _| {
-                        paint_valve_symbol(bounds, state, window);
-                    },
-                )
-                .size_full(),
+                div().w(self.width).h(self.height).child(
+                    canvas(
+                        move |bounds, _, _| {
+                            bounds_cell.set(Some(bounds));
+                        },
+                        move |bounds, _, window, _| {
+                            paint_valve_symbol(bounds, state, command, window);
+                        },
+                    )
+                    .size_full(),
+                ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(0xcbd5e1))
+                    .child(self.tag.clone()),
             )
             .when(self.popup_open, |el| el.child(self.render_popup(cx)))
     }
 }
 
-/// Paints only the bare P&ID isolation valve symbol (bowtie triangles, stem, T-handle, and pin)
-/// centered inside `bounds`, with no pipes, background grid, or extra panels.
-pub fn paint_valve_symbol(bounds: Bounds<Pixels>, state: ValveState, window: &mut Window) {
+/// Paints only the bare P&ID isolation valve symbol (bowtie triangles, stem, command-colored
+/// rectangular actuator, and center pin) centered inside `bounds`.
+pub fn paint_valve_symbol(
+    bounds: Bounds<Pixels>,
+    state: ValveState,
+    command: Option<ValveCommand>,
+    window: &mut Window,
+) {
     let x0 = f32::from(bounds.origin.x);
     let y0 = f32::from(bounds.origin.y);
     let w = f32::from(bounds.size.width);
@@ -347,30 +408,54 @@ pub fn paint_valve_symbol(bounds: Bounds<Pixels>, state: ValveState, window: &mu
     }
 
     let cx = x0 + w * 0.5;
-    let cy = y0 + h * 0.62;
-    let half_w = (w * 0.44).min(h * 0.52);
-    let half_h = (half_w * 0.68).min(h * 0.34);
+    let cy = y0 + h * 0.66;
+    let half_w = (w * 0.44).min(h * 0.48);
+    let half_h = (half_w * 0.66).min(h * 0.28);
 
-    // Stem + T-handle actuator above center
-    let stem_top = (cy - half_h - h * 0.16).max(y0 + 5.0);
-    let handle_hw = (half_w * 0.55).max(10.0);
+    // Rectangular actuator box above the stem
+    let rect_h = (h * 0.22).clamp(12.0, 18.0);
+    let rect_half_w = (half_w * 0.55).clamp(14.0, 22.0);
+    let rect_bottom = (cy - half_h - 8.0).max(y0 + rect_h + 3.0);
+    let rect_top = rect_bottom - rect_h;
 
+    // Stem connecting valve center to bottom of rectangular actuator
     paint_line(
         point(px(cx), px(cy)),
-        point(px(cx), px(stem_top)),
+        point(px(cx), px(rect_bottom)),
         2.5,
         LineCap::Butt,
         rgb(0x94a3b8),
         window,
     );
-    paint_line(
-        point(px(cx - handle_hw), px(stem_top)),
-        point(px(cx + handle_hw), px(stem_top)),
-        3.5,
-        LineCap::Round,
-        rgb(0xcbd5e1),
-        window,
-    );
+
+    let (cmd_fill, cmd_stroke) = match command {
+        Some(cmd) => (cmd.fill_color(), cmd.stroke_color()),
+        None => (rgb(0x1f2636), rgb(0x94a3b8)),
+    };
+
+    let rect_pts = [
+        point(px(cx - rect_half_w), px(rect_top)),
+        point(px(cx + rect_half_w), px(rect_top)),
+        point(px(cx + rect_half_w), px(rect_bottom)),
+        point(px(cx - rect_half_w), px(rect_bottom)),
+    ];
+
+    let mut rect_fill = PathBuilder::fill();
+    rect_fill.add_polygon(&rect_pts, true);
+    if let Ok(path) = rect_fill.build() {
+        window.paint_path(path, cmd_fill);
+    }
+
+    let mut rect_stroke = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: 2.0,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Default::default()
+    }));
+    rect_stroke.add_polygon(&rect_pts, true);
+    if let Ok(path) = rect_stroke.build() {
+        window.paint_path(path, cmd_stroke);
+    }
 
     // Two opposing bowtie triangles
     let left_tri = [

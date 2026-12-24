@@ -19,8 +19,8 @@ impl TestScreen {
         on_back: impl Fn(&mut Window, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let valve = cx.new(|_| Valve::new("Valve", ValveState::Closed));
-        let control_valve = cx.new(|_| ControlValve::new("Control Valve", 50));
+        let valve = cx.new(|_| Valve::new("V-101", ValveState::Closed));
+        let control_valve = cx.new(|_| ControlValve::new("CV-102", 50));
 
         Self {
             on_back: Rc::new(on_back),

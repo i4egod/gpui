@@ -525,21 +525,32 @@ impl Render for ControlValve {
         div()
             .id(("comp-cv", eid))
             .relative()
-            .w(self.width)
-            .h(self.height)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, _| {})
             .on_click(cx.listener(Self::toggle_keypad))
             .child(
-                canvas(
-                    move |bounds, _, _| {
-                        bounds_cell.set(Some(bounds));
-                    },
-                    move |bounds, _, window, _| {
-                        paint_control_valve_symbol(bounds, pct, window);
-                    },
-                )
-                .size_full(),
+                div().w(self.width).h(self.height).child(
+                    canvas(
+                        move |bounds, _, _| {
+                            bounds_cell.set(Some(bounds));
+                        },
+                        move |bounds, _, window, _| {
+                            paint_control_valve_symbol(bounds, pct, window);
+                        },
+                    )
+                    .size_full(),
+                ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(0xcbd5e1))
+                    .child(self.tag.clone()),
             )
             .when(self.keypad_open, |el| el.child(self.render_keypad_popup(cx)))
     }
